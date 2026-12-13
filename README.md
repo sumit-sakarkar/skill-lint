@@ -26,6 +26,11 @@
   <a href="#-faq">FAQ</a>
 </p>
 
+<p align="center">
+  🛠️ skill-lint powers the security check in the free <a href="https://sumit-sakarkar.github.io/claude-skill-builder/"><b>Claude Skill Builder</b></a>: turn a prompt into a security-checked Claude skill. More skills: <a href="https://sumit-sakarkar.github.io/">sumit-sakarkar.github.io</a>
+</p>
+
+
 ---
 
 ## Why skill-lint?
