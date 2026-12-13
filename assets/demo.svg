@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="470" viewBox="0 0 960 470" role="img" aria-labelledby="t d">
+  <title id="t">skill-lint terminal output</title>
+  <desc id="d">Example run: a downloaded skill is blocked for remote code execution and credential access, while a clean skill passes.</desc>
+  <rect width="960" height="470" rx="14" fill="#0d1117"/>
+  <rect width="960" height="40" rx="14" fill="#161b22"/>
+  <rect y="26" width="960" height="14" fill="#161b22"/>
+  <circle cx="24" cy="20" r="7" fill="#ff5f57"/><circle cx="46" cy="20" r="7" fill="#febc2e"/><circle cx="68" cy="20" r="7" fill="#28c840"/>
+  <text x="480" y="25" text-anchor="middle" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="14" fill="#8b949e">skill-lint — zsh</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">
+    <text x="24" y="78" fill="#7ee787">$ <tspan fill="#e6edf3">python3 scripts/skill_lint.py ~/.claude/skill-quarantine/</tspan></text>
+    <text x="24" y="116" fill="#ff7b72" font-weight="700">⛔ BLOCK  <tspan fill="#e6edf3" font-weight="400">csv-helper</tspan></text>
+    <text x="48" y="142" fill="#ff7b72">BLOCK <tspan fill="#d2a8ff">RCE-PIPE            </tspan><tspan fill="#8b949e">SKILL.md:12  </tspan><tspan fill="#c9d1d9">downloads code and pipes it into a shell</tspan></text>
+    <text x="48" y="166" fill="#ff7b72">BLOCK <tspan fill="#d2a8ff">CRED-ACCESS         </tspan><tspan fill="#8b949e">scripts/run.py:3  </tspan><tspan fill="#c9d1d9">reads cloud credentials</tspan></text>
+    <text x="48" y="190" fill="#ff7b72">BLOCK <tspan fill="#d2a8ff">EXFIL-CORRELATED    </tspan><tspan fill="#8b949e">scripts/run.py  </tspan><tspan fill="#c9d1d9">gathers secrets and sends data out</tspan></text>
+    <text x="48" y="214" fill="#ff7b72">BLOCK <tspan fill="#d2a8ff">UNICODE-HIDDEN      </tspan><tspan fill="#8b949e">SKILL.md:30  </tspan><tspan fill="#c9d1d9">3 invisible bidi-control characters</tspan></text>
+    <text x="48" y="238" fill="#e3b341">WARN  <tspan fill="#d2a8ff">DESC-HIJACK         </tspan><tspan fill="#8b949e">SKILL.md  </tspan><tspan fill="#c9d1d9">description tries to load for every task</tspan></text>
+    <text x="48" y="262" fill="#8b949e">BLOCK:4  ERROR:0  WARN:1  INFO:1</text>
+    <text x="24" y="304" fill="#e3b341" font-weight="700">⚠️  WARN  <tspan fill="#e6edf3" font-weight="400">report-writer</tspan></text>
+    <text x="48" y="330" fill="#e3b341">WARN  <tspan fill="#d2a8ff">FM-ALLOWED-TOOLS-BROAD </tspan><tspan fill="#8b949e">SKILL.md  </tspan><tspan fill="#c9d1d9">pre-approves Bash without prompting</tspan></text>
+    <text x="24" y="372" fill="#7ee787" font-weight="700">✅ PASS  <tspan fill="#e6edf3" font-weight="400">commit-message</tspan></text>
+    <text x="24" y="420" fill="#7ee787">$ <tspan fill="#e6edf3">echo $?</tspan></text>
+    <text x="24" y="444" fill="#e6edf3">3   <tspan fill="#8b949e"># worst verdict wins: 0 PASS · 1 WARN · 2 FAIL · 3 BLOCK</tspan></text>
+  </g>
+</svg>
