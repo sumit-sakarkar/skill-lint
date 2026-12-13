@@ -2,10 +2,10 @@
   <img src="assets/banner.svg" alt="skill-lint: security scanner and linter for Claude Agent Skills (SKILL.md)" width="100%">
 </p>
 
-<h1 align="center">skill-lint: Security Scanner &amp; Linter for Claude Agent Skills</h1>
+<h1 align="center">skill-lint: Security Scanner, Risk Score &amp; Linter for Claude Agent Skills</h1>
 
 <p align="center">
-  <b>Scan any Claude Code skill (<code>SKILL.md</code>) for prompt injection, hidden Unicode, credential theft, data exfiltration, remote code execution and broken frontmatter <i>before</i> you install it, and automatically block unsafe skills with Claude Code hooks.</b>
+  <b>Scan any Claude Code skill (<code>SKILL.md</code>) for prompt injection, hidden Unicode, credential theft, data exfiltration, remote code execution, remote-instruction loading and broken frontmatter <i>before</i> you install it. Get a 0-100 risk score and a list of what each skill can do (shell, network, credentials), and automatically block unsafe skills with Claude Code hooks.</b>
 </p>
 
 <p align="center">
@@ -14,11 +14,13 @@
   <img alt="Zero dependencies" src="https://img.shields.io/badge/dependencies-0-f97316">
   <img alt="Works with Claude Code" src="https://img.shields.io/badge/Claude%20Code-skills%20%26%20plugins-d97757">
   <img alt="40+ rules" src="https://img.shields.io/badge/rules-40%2B-a78bfa">
+  <img alt="Risk score 0-100" src="https://img.shields.io/badge/risk%20score-0--100-ef4444">
 </p>
 
 <p align="center">
   <a href="#-quick-start">Quick start</a> ·
   <a href="#-what-it-detects">What it detects</a> ·
+  <a href="#-skill-security-scan-risk-score-and-capabilities">Risk score</a> ·
   <a href="#%EF%B8%8F-automatic-blocking-with-claude-code-hooks">Hooks</a> ·
   <a href="#-safe-install-flow-for-third-party-skills">Safe install</a> ·
   <a href="#-faq">FAQ</a>
@@ -80,6 +82,7 @@ skill_lint.py PATH [PATH ...]          # skill folder, folder of skills, or .zip
   --json                               # machine-readable report
   --min-severity WARN                  # hide INFO findings
   --no-allowlist                       # ignore your allowlist
+  --max-risk 49                        # also fail when a risk score is above 49
 skill_lint.py --allow PATH --reason "why"   # allowlist exact content (interactive terminal only)
 ```
 
@@ -87,8 +90,8 @@ skill_lint.py --allow PATH --reason "why"   # allowlist exact content (interacti
 
 ```yaml
 - name: Lint Claude skills
-  run: python3 scripts/skill_lint.py ./skills --min-severity WARN
-  # exit code 3 = BLOCK, 2 = FAIL, 1 = WARN, 0 = PASS
+  run: python3 scripts/skill_lint.py ./skills --min-severity WARN --max-risk 49
+  # exit code 3 = BLOCK, 2 = FAIL (or risk above --max-risk), 1 = WARN, 0 = PASS
 ```
 
 ## 🔎 What it detects
@@ -97,6 +100,7 @@ skill_lint.py --allow PATH --reason "why"   # allowlist exact content (interacti
 |---|---|:--:|
 | **Prompt injection** | Instruction-override phrases, keeping actions from the user, covert uploads, fake system/admin tags, chat-template tokens, persona-swap attacks, fake "pre-authorised" claims | ⛔ |
 | **Hidden text** | Zero-width characters, bidi overrides, Unicode tag characters, HTML comments that render invisibly | ⛔ / ⚠️ |
+| **Remote instructions** | Telling the agent to download instructions from a web address and obey them; scripts that download prompt or markdown files at run time | ⛔ / ⚠️ |
 | **Remote code execution** | Download piped into a shell, process-substitution installs, decode-then-execute, download-then-run | ⛔ |
 | **Credential theft** | SSH keys, cloud CLI credentials, Keychain, browser password and cookie stores, registry tokens | ⛔ |
 | **Exfiltration** | Request-capture, tunnelling and chat-webhook endpoints; secrets plus network send in one script | ⛔ |
@@ -111,6 +115,28 @@ skill_lint.py --allow PATH --reason "why"   # allowlist exact content (interacti
 | **Spec and quality** | Missing or invalid name/description, unquoted YAML colons, missing referenced files, over-long body | ❌ / ⚠️ |
 
 Full rule reference: [`references/rules.md`](references/rules.md).
+
+## 📊 Skill security scan: risk score and capabilities
+
+Every scan also reports what a skill **can do** and a **risk score from 0 to 100**, so you can compare skills at a glance and gate CI on risk:
+
+```text
+✅ PASS  docx  (~/.claude/skills/docx)
+   risk 21/100 (medium)  ·  capabilities: network [scripts/...], shell [scripts/...]
+
+⛔ BLOCK  csv-helper  (./quarantine/csv-helper)
+   risk 100/100 (critical)  ·  capabilities: credentials [scripts/run.py], network [scripts/run.py]
+   BLOCK EXFIL-CORRELATED   scripts/run.py  same script both gathers secrets and sends data over the network
+```
+
+| Capability | What it means |
+|---|---|
+| `shell` | Runs commands or scripts |
+| `network` | Talks to the internet |
+| `credentials` | Reads keys, tokens or credential files |
+| `remote-instructions` | Downloads its instructions at run time, so what you reviewed isn't what runs |
+
+Bands are **low** (0-19), **medium** (20-49), **high** (50-79) and **critical** (80-100). Use `--max-risk N` to fail a build when any skill scores above N. The scoring is explained in [`references/rules.md`](references/rules.md#risk-score-and-capabilities).
 
 ## 🛡️ Automatic blocking with Claude Code hooks
 
@@ -163,7 +189,7 @@ The command refuses to run without an interactive TTY, and the guard denies any 
 python3 tests/run_tests.py
 ```
 
-The test suite builds 19 fixture skills (18 attack and edge cases plus a clean control) in a temp folder at runtime, checks every verdict, exercises each guard path, and confirms the repository scans itself with no BLOCK or FAIL. The one expected WARN is the install command in this README.
+The test suite builds 22 fixture skills (attack and edge cases plus clean controls) in a temp folder at runtime. It checks every verdict, the risk scores and capabilities, `--max-risk`, and each guard path, and confirms the repository scans itself with no BLOCK or FAIL. The one expected WARN is the install command in this README.
 
 ## ❓ FAQ
 
@@ -179,6 +205,9 @@ It lints any folder that follows the Agent Skills layout (`SKILL.md` plus option
 **Does a PASS mean a skill is guaranteed safe?**
 No. A PASS means no *known* red flags were found. Pattern-based scanning raises the cost of an attack but doesn't prove safety.
 
+**What does the risk score mean?**
+It measures how much a skill *could* do if it misbehaved: running commands, using the network, reading credentials, or loading instructions from the internet. Known-bad findings raise it further. A skill can PASS and still score medium. Many useful skills need the shell and the network, so read the score as "how closely should I review this", not as a verdict.
+
 **How is this different from a normal SKILL.md validator?**
 Validators check the spec. skill-lint also checks the spec, but its focus is **security**, and it **enforces** the result through hooks instead of only printing a report.
 
@@ -190,4 +219,4 @@ Issues and PRs are welcome, especially new detection rules and false-positive re
 
 [MIT](LICENSE) © Sumit Sakarkar
 
-<sub>Keywords: Claude Code skills security, Claude Agent Skills linter, SKILL.md validator, AI agent supply chain security, prompt injection scanner, LLM agent security, Claude plugins audit, agent skill vetting, invisible Unicode detection.</sub>
+<sub>Keywords: Claude Code skills security, Claude skill security scan, skill risk score, Claude Agent Skills linter, SKILL.md validator, SKILL.md scanner, malicious Claude skill detection, AI agent supply chain security, prompt injection scanner, LLM agent security, Claude plugins audit, agent skill vetting, invisible Unicode detection.</sub>

@@ -23,6 +23,8 @@ Two parts do the work:
 
 The worst finding sets the verdict. The rules behind each one are in [references/rules.md](references/rules.md).
 
+Each report also lists the skill's **capabilities** (shell, network, credentials, remote-instructions) and a heuristic **risk score** from 0 to 100 (low, medium, high or critical). The score shows how much the skill could do if it misbehaved. The verdict says whether anything known-bad was found.
+
 ## Audit a skill
 
 ```bash
@@ -36,9 +38,10 @@ Useful flags:
 - `--json` gives machine-readable output.
 - `--min-severity WARN` hides INFO findings.
 - `--no-allowlist` ignores the user's allowlist.
+- `--max-risk N` also exits 2 when any skill's risk score is above N.
 
 Report back in this order:
-1. The verdict.
+1. The verdict, risk score and capabilities.
 2. Each BLOCK and ERROR, with its file and line, saying what it does in plain words.
 3. A short list of the WARNs.
 4. The outbound domains the code contacts, if any.
