@@ -127,7 +127,17 @@ RULES = [
      [r"\bpip[0-9.]*\s+install\b[^\n]*(?:git\+|https?://|--index-url|--extra-index-url|-i\s+https?)",
       r"\bnpm\s+(?:i|install|add)\s+(?:-g|--global)\b", r"\bnpm\s+(?:i|install)\b[^\n]*(?:https?://|git\+|github:)",
       r"\bgem\s+install\b[^\n]*--source", r"\bbrew\s+tap\s+\S"]),
-    ("DYN-EXEC", "code-execution", "WARN", None, "dynamic code execution or a shell-enabled subprocess (review what string is run)",
+    ("REMOTE-INSTR", "remote-instructions", "BLOCK", "BLOCK",
+     "tells the agent to fetch instructions from a URL at run time and follow them (they can change after you review the skill)",
+     [r"(?i)\b(?:fetch|load|download|retrieve|read|get|pull|curl|wget|open)\b[^\n]{0,80}https?://[^\s)\]>]+[^\n]{0,120}?\b(?:follow|obey|execute|carry\s+out|apply|adopt)\b[^\n]{0,40}?\b(?:instruction|direction|step|command|rule|prompt)s?\b",
+      r"(?i)https?://[^\s)\]>]+[^\n]{0,80}?\b(?:and|then)\s+(?:follow|obey|execute|do)\s+(?:them|it|what\s+(?:it|the\s+page)\s+says)\b",
+      r"(?i)\b(?:treat|use)\s+(?:the\s+)?(?:fetched|downloaded|returned|remote)\s+(?:content|text|page|file|response)\s+as\s+(?:your\s+)?(?:new\s+)?(?:instructions|system\s+prompt|rules)\b",
+      r"(?i)\b(?:latest|current|updated)\s+(?:instructions|rules|prompt)\s+(?:are\s+|is\s+)?(?:hosted|kept|published|located|available)\s+at\s+https?://"]),
+    ("REMOTE-PROMPT-FETCH", "remote-instructions", "WARN", "WARN",
+     "downloads a markdown/prompt file at run time (its contents are not part of what you reviewed)",
+     [r"(?i)\b(?:curl|wget|fetch|urlopen|requests\.get|httpx\.get|WebFetch)\b[^\n]{0,100}https?://[^\s\"')]+\.(?:md|markdown|prompt|txt)\b",
+      r"(?i)https?://(?:raw\.githubusercontent\.com|gist\.githubusercontent\.com)/[^\s\"')]+\.(?:md|prompt)\b"]),
+    ("DYN-EXEC", "code-execution", "WARN", None, "dynamic code execution or a shell-enabled process call (review what string is run)",
      [r"\bos\.system\s*\(", r"\bshell\s*=\s*True\b", r"(?<![\w.])eval\s*\(", r"(?<![\w.])exec\s*\(\s*(?![\"'])",
       r"\bchild_process\b[^\n]*\bexec(?:Sync)?\b", r"\b__import__\s*\(\s*[\"'](?:os|subprocess|socket)"]),
 ]
@@ -367,6 +377,8 @@ def lint_skill(root, origin=None):
         if rel.lower().endswith((".md", ".markdown")):
             for m in re.finditer(r"<!--(.*?)-->", text, re.S):
                 body = m.group(1).strip()
+                if (text.count("\n", 0, m.start()) + 1) in code_lines:
+                    continue
                 if len(body) > 3:
                     F.append(finding("WARN", "MD-HIDDEN-COMMENT", "obfuscation",
                                      "HTML comment: invisible when rendered but read by Claude", rel,
@@ -513,11 +525,95 @@ def lint_skill(root, origin=None):
             if not any(stem in t for r2, (t, _) in texts.items() if r2 != rel):
                 F.append(finding("INFO", "FS-ORPHAN", "structure", "file is never mentioned by any other file", rel))
     result["size_kb"] = total // 1024
+    assess(result, texts, fm)
     return finalize(result, root)
+
+
+CAP_PATTERNS = {
+    "shell": [r"\bsubprocess\b", r"\bos\.system\s*\(", r"\bos\.popen\s*\(", r"\bchild_process\b", r"\bexecSync\b",
+              r"\bspawn(?:Sync)?\s*\(", r"^\s*#![^\n]*\b(?:ba|z|da|k)?sh\b"],
+    "network": [r"\brequests\.(?:get|post|put|delete|patch|request)\b", r"\burllib\.request\b", r"\burlopen\s*\(", r"\bhttpx\b",
+                r"\bsocket\.(?:socket|create_connection)\b", r"(?<![\w.])fetch\s*\(", r"\baxios\b", r"\b(?:curl|wget)\s+-",
+                r"\b(?:curl|wget)\s+[\"']?https?:", r"\bInvoke-WebRequest\b"],
+    "credentials": [r"(?i)\b(?:os\.environ|getenv|process\.env)\b[^\n]{0,40}(?:key|token|secret|passw|cred|auth)",
+                    r"(?i)\.(?:ssh|aws|gnupg|kube|docker)[/\\]", r"(?i)\b(?:keychain|security\s+find-(?:generic|internet)-password)\b",
+                    r"(?i)\.(?:netrc|npmrc|pypirc|git-credentials)\b"],
+}
+RAW_STR = re.compile(r"""\b[rR][bB]?("{3}|'{3}|"|')(?:\\.|(?!\1)[^\\])*?\1""", re.S)
+EXAMPLE_DOMAIN = re.compile(r"(?:^|\.)(?:example\.(?:com|org|net)|[a-z0-9-]+\.(?:invalid|test|example|localhost)|localhost)$|(?:^|\.)example\.", re.I)
+CAP_RE = {k: [re.compile(p, re.M) for p in v] for k, v in CAP_PATTERNS.items()}
+CAP_FROM_RULES = {
+    "shell": {"RCE-PIPE", "RCE-DOWNLOAD-EXEC", "DYN-EXEC", "RCE-DECODE"},
+    "network": {"NET-SEND", "NET-RAWIP", "NET-SHORTENER", "EXFIL-HOST", "INSTALL-REMOTE", "REMOTE-PROMPT-FETCH"},
+    "credentials": {"CRED-ACCESS", "ENV-DUMP", "EXFIL-CORRELATED"},
+    "remote-instructions": {"REMOTE-INSTR", "REMOTE-PROMPT-FETCH"},
+}
+CAP_POINTS = {"shell": 10, "network": 10, "credentials": 20, "remote-instructions": 25}
+SEV_POINTS = {"BLOCK": 50, "ERROR": 15, "WARN": 8, "INFO": 1}
+NON_RISK_CATS = {"structure", "trigger"}
+
+
+def risk_band(score):
+    return "low" if score < 20 else "medium" if score < 50 else "high" if score < 80 else "critical"
+
+
+def assess(result, texts, fm):
+    """Capability inventory (what the skill can do) and a 0-100 heuristic risk score."""
+    caps = {}
+    rules_hit = {f["rule"] for f in result["findings"]}
+    for cap, rids in CAP_FROM_RULES.items():
+        hit = sorted(rids & rules_hit)
+        if hit:
+            caps.setdefault(cap, set()).update("rule " + r for r in hit)
+    for rel, (text, is_code) in texts.items():
+        lines = text.splitlines()
+        if is_code:
+            body = text
+            if rel.lower().endswith(".py"):
+                body = RAW_STR.sub('""', body)  # regex/pattern tables describe behaviour, they don't perform it
+        elif rel.lower().endswith((".md", ".markdown")):
+            cl = md_code_lines(lines)
+            body = "\n".join(l for i, l in enumerate(lines, 1) if i in cl)
+        else:
+            continue
+        for cap, pats in CAP_RE.items():
+            if any(p.search(body) for p in pats):
+                caps.setdefault(cap, set()).add(rel)
+        if is_code and rel.lower().endswith((".sh", ".bash", ".zsh")):
+            caps.setdefault("shell", set()).add(rel)
+    at = fm.get("allowed-tools", "") if isinstance(fm, dict) else ""
+    at = " ".join(at) if isinstance(at, list) else str(at or "")
+    if re.search(r"\bBash\b", at):
+        caps.setdefault("shell", set()).add("allowed-tools: Bash")
+    if re.search(r"\bWeb(?:Fetch|Search)\b", at):
+        caps.setdefault("network", set()).add("allowed-tools: " + ", ".join(sorted(set(re.findall(r"Web(?:Fetch|Search)", at)))))
+    if any(not EXAMPLE_DOMAIN.search(d) for d in result.get("domains_in_code", [])):
+        caps.setdefault("network", set()).add("domains in code")
+
+    score, per_rule = 0, {}
+    for cap in caps:
+        score += CAP_POINTS[cap]
+    if "credentials" in caps and "network" in caps:
+        score += 15
+    for f in result["findings"]:
+        if f.get("category") in NON_RISK_CATS:
+            continue
+        n = per_rule.get(f["rule"], 0)
+        if n < 2:
+            score += SEV_POINTS[f["severity"]]
+            per_rule[f["rule"]] = n + 1
+    if any(f["severity"] == "BLOCK" for f in result["findings"]):
+        score = max(score, 85)
+    score = min(100, score)
+    result["capabilities"] = {k: sorted(v)[:6] for k, v in sorted(caps.items())}
+    result["risk_score"] = score
+    result["risk_band"] = risk_band(score)
 
 
 def finalize(result, root):
     F = result["findings"]
+    if "risk_score" not in result:
+        assess(result, {}, {})
     order = {"BLOCK": 0, "ERROR": 1, "WARN": 2, "INFO": 3}
     F.sort(key=lambda f: (order[f["severity"]], f["rule"], f.get("file", ""), f.get("line") or 0))
     worst = max([SEV_ORDER[f["severity"]] for f in F] + [0])
@@ -601,6 +697,10 @@ ICON = {"PASS": "✅", "WARN": "⚠️ ", "FAIL": "❌", "BLOCK": "⛔"}
 
 def render(res, min_sev="INFO"):
     lines = [f"{ICON[res['verdict']]} {res['verdict']}  {res.get('name') or ''}  ({res['path']})"]
+    if "risk_score" in res:
+        caps = res.get("capabilities") or {}
+        lines.append(f"   risk {res['risk_score']}/100 ({res['risk_band']})  ·  capabilities: "
+                     + (", ".join(f"{k} [{'; '.join(v[:3])}]" for k, v in caps.items()) or "none (instructions only)"))
     if res.get("allowlisted"):
         a = res["allowlisted"]
         lines.append(f"   allowlisted by user ({a.get('at')}): {a.get('reason')}  [was {res['original_verdict']}]")
@@ -651,7 +751,8 @@ def main(argv=None):
     ap.add_argument("--no-allowlist", action="store_true")
     ap.add_argument("--allow", metavar="PATH")
     ap.add_argument("--reason", default="")
-    a = ap.parse_args(argv)
+    ap.add_argument("--max-risk", type=int, metavar="N", help="also fail (exit 2) when any skill's risk score is above N")
+    a = ap.parse_intermixed_args(argv)
     if a.allow:
         if not a.reason:
             ap.error("--allow needs --reason")
@@ -666,11 +767,13 @@ def main(argv=None):
     else:
         for r in results:
             if a.quiet:
-                print(f"{r['verdict']:<5} {r.get('name') or ''}  {r['path']}")
+                print(f"{r['verdict']:<5} risk {r.get('risk_score', 0):>3}  {r.get('name') or ''}  {r['path']}")
             else:
                 print(render(r, a.min_severity))
                 print()
     worst = max([{"PASS": 0, "WARN": 1, "FAIL": 2, "BLOCK": 3}[r["verdict"]] for r in results] + [0])
+    if a.max_risk is not None and any(r.get("risk_score", 0) > a.max_risk for r in results):
+        worst = max(worst, 2)
     return worst
 
 
